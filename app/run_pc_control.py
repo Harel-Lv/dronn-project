@@ -205,7 +205,12 @@ def run_pc_control_loop(
 
             if inp.face_save_requested:
                 inp.face_save_requested = False
-                if not face_id_mode:
+                if drone.is_airborne or (
+                    drone.is_live_tello
+                    and (flight_status.link_lost or flight_status.height_cm != 0)
+                ):
+                    print("[manual] Land before saving a face name (L).")
+                elif not face_id_mode:
                     print("[manual] N ignored: face-id is OFF.")
                 elif last_embedding is None:
                     print("[manual] N ignored: no face embedding yet.")

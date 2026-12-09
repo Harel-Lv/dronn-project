@@ -9,7 +9,7 @@ import numpy as np
 
 from app.drone.drone_controller import DroneController
 from app.drone.rc_smoothing import ErrorRate, RcSmoother
-from app.identity.face_profile import FaceProfileStore
+from app.identity.face_profile import FaceProfileStore, face_landmarks_to_embedding
 from app.identity.identity_helpers import resolve_identity_detectors
 from app.identity.identity_perf import CachedInsightFaceVerifier, identity_perf_settings
 from app.session_modes import (
@@ -166,6 +166,26 @@ def _draw_follow_hud(
     )
 
 
+def _tracking_identity_ok(frame, store, verifier, face_detector, threshold: float) -> bool:
+    """Missing profiles, unavailable models, and verification errors block motion."""
+    try:
+        if store is None or not store.exists():
+            return False
+        if verifier is not None:
+            return bool(verifier.process(frame).ok)
+        if face_detector is not None:
+            result = face_detector.process_frame(frame)
+            landmarks = face_detector.first_face_landmarks(result)
+            embedding = face_landmarks_to_embedding(list(landmarks)) if landmarks is not None else None
+            return bool(store.verify(embedding, threshold)[0])
+    except Exception:
+        # Keep the loop, telemetry, and emergency keys alive on a model failure.
+        if verifier is not None:
+            verifier.reset()
+        return False
+    return False
+
+
 def run_body_follow_loop(
     config: dict,
     *,
@@ -217,6 +237,7 @@ def run_body_follow_loop(
     identity_verifier: CachedInsightFaceVerifier | None = None
     insight_backend = None
     face_lm_cleanup = None
+    identity_threshold = float(icfg.get("match_threshold", 0.88))
     store: FaceProfileStore | None = None
     if require_identity or icfg.get("profile_path"):
         store = FaceProfileStore(
@@ -224,22 +245,20 @@ def run_body_follow_loop(
             str(icfg.get("display_name", "Owner")),
         )
     if require_identity and store is not None and store.exists():
-        eb, threshold, face_lm_cleanup, insight = resolve_identity_detectors(config)
-        insight_backend = insight
-        if eb == "insightface" and insight is not None:
-            perf_every, perf_max_w = identity_perf_settings(config)
-            identity_verifier = CachedInsightFaceVerifier(
-                insight,
-                store,
-                match_threshold=float(threshold),
-                process_every_n_frames=perf_every,
-                max_width=perf_max_w,
-            )
-        elif require_identity:
-            print(
-                "[follow] require_identity_profile=true but no profile/InsightFace — "
-                "continuing with body lock only"
-            )
+        try:
+            eb, identity_threshold, face_lm_cleanup, insight = resolve_identity_detectors(config)
+            insight_backend = insight
+            if eb == "insightface" and insight is not None:
+                perf_every, perf_max_w = identity_perf_settings(config)
+                identity_verifier = CachedInsightFaceVerifier(
+                    insight,
+                    store,
+                    match_threshold=float(identity_threshold),
+                    process_every_n_frames=perf_every,
+                    max_width=perf_max_w,
+                )
+        except Exception as exc:
+            print(f"[follow] face model unavailable — automatic motion blocked: {exc}")
 
     print(
         f"[follow] video source: {'Tello FPV' if use_fpv else 'PC webcam (SIMULATION)'}\n"
@@ -282,8 +301,8 @@ def run_body_follow_loop(
             metrics = _metrics_on_frame(pose_detector, frame, max_width)
             if metrics is not None:
                 size_samples.append(metrics.size_ratio)
-                if identity_verifier is not None:
-                    if identity_verifier.process(frame).ok:
+                if require_identity:
+                    if _tracking_identity_ok(frame, store, identity_verifier, face_lm_cleanup, identity_threshold):
                         identity_ok_samples += 1
 
             rem = max(0.0, deadline - time.monotonic())
@@ -341,7 +360,7 @@ def run_body_follow_loop(
 
         if require_identity and identity_verifier is not None:
             if identity_ok_samples < max(1, calib_min // 3):
-                print("[follow] warning: weak face ID during calib — body lock only")
+                print("[follow] weak face ID during calib — automatic motion waits for a matching face")
 
         if requested_mode or quit_in_calib:
             for closable in (insight_backend, face_lm_cleanup):
@@ -439,10 +458,18 @@ def run_body_follow_loop(
             else:
                 status = "VIDEO STALE — hover"
 
-            if metrics is None:
+            identity_ok = not require_identity
+            if require_identity and raw is not None and not video_stale:
+                identity_ok = _tracking_identity_ok(
+                    frame, store, identity_verifier, face_lm_cleanup, identity_threshold
+                )
+            if not identity_ok:
+                status = "ID BLOCKED — show enrolled face"
+
+            if metrics is None or not identity_ok:
                 rate_x.reset()
                 rate_y.reset()
-            if drone.is_airborne and not video_stale and metrics is not None:
+            if drone.is_airborne and not video_stale and metrics is not None and identity_ok:
                 lr, fb, ud, yaw = smoother.update((lr, fb, ud, yaw))
             else:
                 lr = fb = ud = yaw = 0
@@ -458,7 +485,7 @@ def run_body_follow_loop(
             _draw_follow_hud(
                 frame,
                 metrics=metrics,
-                locked=locked,
+                locked=locked and identity_ok,
                 status=status,
                 lr=lr,
                 fb=fb,

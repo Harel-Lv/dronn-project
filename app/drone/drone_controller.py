@@ -63,6 +63,7 @@ class DroneController:
         self._link_lost = False
         self._battery_warned = False
         self._battery_autolanded = False
+        self._battery_land_retry_at = 0.0
 
     @property
     def is_live_tello(self) -> bool:
@@ -295,6 +296,10 @@ class DroneController:
             else:
                 print("[drone] already airborne — takeoff ignored")
                 return
+        # A new flight must not inherit a completed landing or retry delay,
+        # even when no telemetry poll occurred between landing and takeoff.
+        self._battery_autolanded = False
+        self._battery_land_retry_at = 0.0
         if self._rt_client is not None:
             from app.drone.rt_cpp_client import RtCommandRejected
 
@@ -518,15 +523,25 @@ class DroneController:
         if not self._airborne:
             # Re-arm so taking off again on a critical battery lands again.
             self._battery_autolanded = False
+            self._battery_land_retry_at = 0.0
         elif battery is not None and not lost:
-            if battery <= land_pct and not self._battery_autolanded:
-                self._battery_autolanded = True
-                print(f"[drone] BATTERY {battery}% — AUTO-LANDING")
-                try:
-                    self.send_rc(0, 0, 0, 0)
-                    self.land()
-                except Exception as exc:
-                    print(f"[drone] battery auto-land failed: {exc} — press L")
+            if battery <= land_pct:
+                if not self._battery_autolanded and now >= self._battery_land_retry_at:
+                    retry_sec = max(0.5, float(self._cfg.get("battery_land_retry_seconds", 2.0)))
+                    print(f"[drone] BATTERY {battery}% — AUTO-LANDING")
+                    try:
+                        self.send_rc(0, 0, 0, 0)
+                    except Exception:
+                        # The land command must still be attempted if zero RC failed.
+                        pass
+                    try:
+                        self.land()
+                    except Exception as exc:
+                        self._battery_land_retry_at = time.monotonic() + retry_sec
+                        print(f"[drone] battery auto-land failed: {exc} — retry in {retry_sec:g}s; L is available")
+                    else:
+                        self._battery_autolanded = True
+                        self._battery_land_retry_at = 0.0
             elif low and not self._battery_warned:
                 self._battery_warned = True
                 print(f"[drone] WARNING: battery {battery}% — land soon (auto-land at {land_pct}%)")
