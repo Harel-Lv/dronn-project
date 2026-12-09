@@ -53,6 +53,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "watchdog_hover_ms": 500,
         "watchdog_safe_ms": 2000,
         "stale_packet_ms": 2000,
+        "command_timeout_sec": 1.5,
     },
     "drone": {
         "enabled": False,
@@ -77,6 +78,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # In flight: warn at this battery %, auto-land at that %
         "battery_inflight_warn_percent": 20,
         "battery_autoland_percent": 10,
+        "battery_land_retry_seconds": 2.0,
         # No telemetry (UDP 8890) for this long while connected = LINK LOST on the HUD
         "link_lost_seconds": 2.0,
         # Highest motor-board temperature that counts as "too hot" (Tello refuses takeoff)

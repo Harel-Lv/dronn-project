@@ -63,6 +63,7 @@ class DroneController:
         self._link_lost = False
         self._battery_warned = False
         self._battery_autolanded = False
+        self._battery_land_retry_at = 0.0
 
     @property
     def is_live_tello(self) -> bool:
@@ -229,7 +230,7 @@ class DroneController:
 
     def safe_land_if_airborne(self, *, reason: str = "") -> None:
         """Zero RC and land when the session ends while the drone is still airborne."""
-        if not self._airborne:
+        if not self._airborne and self._tello is None and self._rt_client is None:
             return
         suffix = f" ({reason})" if reason else ""
         if self.is_live_tello or self._rt_client is not None:
@@ -295,10 +296,26 @@ class DroneController:
             else:
                 print("[drone] already airborne — takeoff ignored")
                 return
+        # A new flight must not inherit a completed landing or retry delay,
+        # even when no telemetry poll occurred between landing and takeoff.
+        self._battery_autolanded = False
+        self._battery_land_retry_at = 0.0
         if self._rt_client is not None:
+            from app.drone.rt_cpp_client import RtCommandRejected
+
             with self._cmd_lock:
-                self._rt_client.takeoff()
-                self._last_cmd_at = time.monotonic()
+                try:
+                    self._rt_client.takeoff()
+                except RtCommandRejected:
+                    raise
+                except Exception:
+                    # A lost result does not prove that takeoff failed. Keep landing
+                    # available and block a second takeoff until land is confirmed.
+                    self._airborne = True
+                    print("[drone] RT takeoff result unknown — treating as airborne")
+                    raise
+                finally:
+                    self._last_cmd_at = time.monotonic()
             self._airborne = True
             return
         if self._tello is None:
@@ -329,19 +346,24 @@ class DroneController:
         self._airborne = True
 
     def land(self) -> None:
-        unsure = False
+        if self._rt_client is not None:
+            # The service owns the flight state. Always ask it to land, even if
+            # the local flag says grounded (e.g. after a lost command result).
+            with self._cmd_lock:
+                try:
+                    self._rt_client.land()
+                except Exception:
+                    self._airborne = True
+                    raise
+                finally:
+                    self._last_cmd_at = time.monotonic()
+            self._airborne = False
+            return
         if not self._airborne:
             # Flag can be out of sync with a real Tello; only skip when it reports ground.
             if self._tello is None or self._reported_height_cm() == 0:
                 return
             print("[drone] not marked airborne but drone may be flying — sending land anyway")
-            unsure = True
-        if self._rt_client is not None:
-            with self._cmd_lock:
-                self._rt_client.land()
-                self._last_cmd_at = time.monotonic()
-            self._airborne = False
-            return
         if self._tello is None:
             print("[drone:sim] LAND")
             self._airborne = False
@@ -351,10 +373,12 @@ class DroneController:
                 self._tello.land()
             except Exception:
                 # Tello answers 'error' to land when it is already on the ground.
-                if unsure or self._reported_height_cm() == 0:
+                if self._reported_height_cm() == 0:
                     print("[drone] land refused — drone is on the ground, marked as landed")
                     self._airborne = False
                     return
+                # Unknown / positive height means landing has not been confirmed.
+                self._airborne = True
                 raise
             finally:
                 self._last_cmd_at = time.monotonic()
@@ -499,15 +523,25 @@ class DroneController:
         if not self._airborne:
             # Re-arm so taking off again on a critical battery lands again.
             self._battery_autolanded = False
+            self._battery_land_retry_at = 0.0
         elif battery is not None and not lost:
-            if battery <= land_pct and not self._battery_autolanded:
-                self._battery_autolanded = True
-                print(f"[drone] BATTERY {battery}% — AUTO-LANDING")
-                try:
-                    self.send_rc(0, 0, 0, 0)
-                    self.land()
-                except Exception as exc:
-                    print(f"[drone] battery auto-land failed: {exc} — press L")
+            if battery <= land_pct:
+                if not self._battery_autolanded and now >= self._battery_land_retry_at:
+                    retry_sec = max(0.5, float(self._cfg.get("battery_land_retry_seconds", 2.0)))
+                    print(f"[drone] BATTERY {battery}% — AUTO-LANDING")
+                    try:
+                        self.send_rc(0, 0, 0, 0)
+                    except Exception:
+                        # The land command must still be attempted if zero RC failed.
+                        pass
+                    try:
+                        self.land()
+                    except Exception as exc:
+                        self._battery_land_retry_at = time.monotonic() + retry_sec
+                        print(f"[drone] battery auto-land failed: {exc} — retry in {retry_sec:g}s; L is available")
+                    else:
+                        self._battery_autolanded = True
+                        self._battery_land_retry_at = 0.0
             elif low and not self._battery_warned:
                 self._battery_warned = True
                 print(f"[drone] WARNING: battery {battery}% — land soon (auto-land at {land_pct}%)")

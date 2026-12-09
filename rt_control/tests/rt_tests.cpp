@@ -1,3 +1,9 @@
+// These tests execute commands inside assert expressions. Keep them active
+// even when the production library is built with Release / NDEBUG.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+
 #include "command.hpp"
 #include "command_queue.hpp"
 #include "flight_state_machine.hpp"
@@ -205,6 +211,12 @@ static void test_sleep_until_cadence() {
 }
 
 int main() {
+    bool assertions_active = false;
+    assert((assertions_active = true));
+    if (!assertions_active) {
+        std::cerr << "Tests require active assertions\n";
+        return 1;
+    }
     test_clamp_rc();
     test_decode_packet();
     test_decode_bad_version();
