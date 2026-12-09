@@ -310,8 +310,7 @@ def run_body_follow_loop(
             if key in (ord("l"), ord("L")):
                 try:
                     drone.send_rc(0, 0, 0, 0)
-                    if drone.is_airborne:
-                        drone.land()
+                    drone.land()
                     print("[follow] land (calib)")
                 except Exception as exc:
                     print(f"[follow] land: {exc}")

@@ -16,6 +16,7 @@ Computer vision (gestures, tracking, chase) runs in Python. Safety logic differs
 
 - **Keepalive:** periodic `send_rc(0,0,0,0)` while airborne so Tello does not auto-land after ~15 s silence.
 - **Emergency land:** **L** in gesture/manual/tracking/chase modes.
+- Emergency-key handlers ask `DroneController.land()` even when the local airborne flag is false; the controller resolves the real Tello height or C++ service state. This also applies during body-follow calibration.
 - **Quit:** **Esc** always exits; **q** blocked while airborne.
 - **Telemetry HUD:** link lost, battery warn, low-battery auto-land (config thresholds), motor temperature.
 - **FPV:** stale/frozen stream treated as no frame; manual keyboard still flies without video; FPV decoder can reopen after `djitellopy` read errors.
@@ -34,6 +35,7 @@ Real-time-**oriented** periodic loop (default 20 Hz) on Linux/WSL — **not** ha
 - **Watchdog:**
   - **Hover** — no valid command for `watchdog_hover_ms` → zero RC (simulated hover).
   - **Safe** — no command for `watchdog_safe_ms` → `emergency_stop()` then **controlled** `land()` if backend reports success; FSM reflects land failure if not.
+  - Each successful takeoff re-arms watchdog landing, including a takeoff after an earlier watchdog-triggered landing.
 - **UDP ingress:** version/size checks, RC clamp, stale/future timestamps (see `rt_control/README.md`).
 
 Simulator success does **not** prove Tello behavior.

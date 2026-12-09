@@ -72,12 +72,11 @@ def _gesture_emergency_land(
     drone: DroneController,
     stabilizer: GestureIntentStabilizer,
 ) -> str:
-    """L key or explicit safety land — zero RC and land if airborne."""
+    """L key or explicit safety land — let the controller resolve flight state."""
     print("[gestures] EMERGENCY LAND (L)")
     try:
         drone.send_rc(0, 0, 0, 0)
-        if drone.is_airborne:
-            drone.land()
+        drone.land()
     except Exception as exc:
         print(f"[gestures] emergency land error: {exc}")
     stabilizer.reset_to(HOVER)

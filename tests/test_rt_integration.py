@@ -108,6 +108,24 @@ class ServiceTests(unittest.TestCase):
             self.client._sequence = seq + 1
             self.client._sock.settimeout(None)
 
+    def test_watchdog_lands_again_after_another_takeoff(self):
+        self.client.takeoff()
+        for flight in (1, 2):
+            with self.subTest(flight=flight):
+                # A new takeoff is accepted only after the watchdog has landed
+                # and returned the real C++ FSM to READY. Rejected takeoffs do
+                # not feed the watchdog, so both timeouts still occur.
+                deadline = time.monotonic() + 5
+                while True:
+                    try:
+                        self.client.takeoff()
+                        break
+                    except RtCommandRejected:
+                        if time.monotonic() >= deadline:
+                            self.fail(f"watchdog did not land flight {flight}")
+                        time.sleep(0.05)
+        self.client.land()
+
 
 if __name__ == "__main__":
     unittest.main()

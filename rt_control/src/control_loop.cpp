@@ -110,6 +110,9 @@ bool ControlLoop::apply_backend_action(const Command& cmd) {
                 backend_->connect();
                 if (backend_->takeoff()) {
                     fsm_.on_takeoff_complete();
+                    // A prior watchdog landing belongs to the previous flight.
+                    // Re-arm automatic landing only after takeoff succeeds.
+                    watchdog_landed_ = false;
                 } else {
                     fsm_.on_takeoff_failed();
                     std::cerr << "[control] takeoff failed (backend not ready?)\n";
