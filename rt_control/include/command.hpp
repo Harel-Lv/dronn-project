@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace dronn::rt {
@@ -7,6 +8,8 @@ namespace dronn::rt {
 constexpr uint8_t kProtocolVersion = 1;
 constexpr std::size_t kPacketSize = 24;
 constexpr uint8_t kConnectAck = 0xAC;
+
+enum class CommandResult : uint8_t { Success = 0, Rejected = 1, BackendFailed = 2 };
 
 enum class CommandType : uint8_t {
     None = 0,
@@ -51,6 +54,9 @@ struct Command {
     int16_t ud{0};
     int16_t yaw{0};
     bool valid{false};
+    // Reply destination, captured with this command; network byte order.
+    uint32_t reply_ipv4{0};
+    uint16_t reply_port{0};
 };
 
 int clamp_rc(int value, int lo = -100, int hi = 100);

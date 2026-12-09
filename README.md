@@ -53,6 +53,9 @@ python scripts/smoke_test.py          # לוגיקה בלי חומרה
 python scripts/verify_tello.py        # Wi‑Fi + Tello (בלי המראה)
 ```
 
+בדיקות בטיחות ללא חומרה: `python -m unittest discover -s tests -v`.
+בדיקות UDP מול שירות C++ נכללות לאחר בנייתו; CI מריץ Debug ו־Release.
+
 ## מחוות יד (מצב gesture / webcam_faces)
 
 | מחווה | פעולה |

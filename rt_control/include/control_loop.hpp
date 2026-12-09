@@ -37,7 +37,7 @@ public:
 private:
     void tick(uint64_t now_ms);
     RcValues command_to_rc(const Command& cmd) const;
-    void apply_backend_action(const Command& cmd, bool fsm_ok);
+    bool apply_backend_action(const Command& cmd);
     uint64_t now_ms() const;
 
     ControlLoopConfig cfg_;

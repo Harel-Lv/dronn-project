@@ -53,6 +53,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "watchdog_hover_ms": 500,
         "watchdog_safe_ms": 2000,
         "stale_packet_ms": 2000,
+        "command_timeout_sec": 1.5,
     },
     "drone": {
         "enabled": False,

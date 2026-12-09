@@ -24,22 +24,31 @@ CommandReceiver::CommandReceiver(
 
 CommandReceiver::~CommandReceiver() { stop(); }
 
-bool CommandReceiver::send_to_last_client(const uint8_t* data, size_t len) {
-    if (data == nullptr || len == 0 || socket_fd_ < 0) {
+bool CommandReceiver::send_result(const Command& cmd, CommandResult result) {
+    if (socket_fd_ < 0 || cmd.reply_port == 0) {
         return false;
     }
-    std::lock_guard<std::mutex> lock(client_mutex_);
-    if (!has_last_client_) {
-        return false;
-    }
+    // 8 bytes: marker, version, command, result, little-endian sequence.
+    const uint8_t data[] = {
+        kConnectAck, kProtocolVersion, static_cast<uint8_t>(cmd.type),
+        static_cast<uint8_t>(result),
+        static_cast<uint8_t>(cmd.sequence),
+        static_cast<uint8_t>(cmd.sequence >> 8),
+        static_cast<uint8_t>(cmd.sequence >> 16),
+        static_cast<uint8_t>(cmd.sequence >> 24),
+    };
+    sockaddr_in client{};
+    client.sin_family = AF_INET;
+    client.sin_addr.s_addr = cmd.reply_ipv4;
+    client.sin_port = cmd.reply_port;
     const ssize_t sent = ::sendto(
         socket_fd_,
         data,
-        len,
+        sizeof(data),
         0,
-        reinterpret_cast<const sockaddr*>(&last_client_),
-        last_client_len_);
-    return sent == static_cast<ssize_t>(len);
+        reinterpret_cast<const sockaddr*>(&client),
+        sizeof(client));
+    return sent == static_cast<ssize_t>(sizeof(data));
 }
 
 bool CommandReceiver::open_socket() {
@@ -156,12 +165,8 @@ void CommandReceiver::recv_loop() {
         have_sequence_ = true;
         last_sequence_ = packet.sequence;
 
-        {
-            std::lock_guard<std::mutex> lock(client_mutex_);
-            last_client_ = from;
-            last_client_len_ = from_len;
-            has_last_client_ = true;
-        }
+        cmd.reply_ipv4 = from.sin_addr.s_addr;
+        cmd.reply_port = from.sin_port;
 
         queue_.push(cmd);
         packets_received_++;

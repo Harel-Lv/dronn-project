@@ -20,6 +20,8 @@ Computer vision (gestures, tracking, chase) runs in Python. Safety logic differs
 - **Telemetry HUD:** link lost, battery warn, low-battery auto-land (config thresholds), motor temperature.
 - **FPV:** stale/frozen stream treated as no frame; manual keyboard still flies without video; FPV decoder can reopen after `djitellopy` read errors.
 - **Takeoff / land:** resync with Tello height when SDK replies are lost; refusal when battery/temp blocks takeoff.
+- **Failed land:** positive or unknown height preserves a potentially-airborne state and propagates the SDK error. An uncertain local flag alone never counts as proof of landing; session cleanup also checks the real drone when that flag is stale.
+- **RT command results:** takeoff/land wait for a matching execution result. A timeout leaves flight state uncertain and is conservatively treated as airborne until a landing succeeds. No automatic takeoff retry.
 - **Gestures:** intent stabilizer (extra frames for TAKEOFF/LAND); enrolled-face gate in `webcam_faces`.
 - **Manual keys:** `pynput` is global; RC only when the session OpenCV window is focused.
 

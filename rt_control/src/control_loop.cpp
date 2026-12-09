@@ -90,20 +90,14 @@ RcValues ControlLoop::command_to_rc(const Command& cmd) const {
     }
 }
 
-void ControlLoop::apply_backend_action(const Command& cmd, bool fsm_ok) {
-    if (!fsm_ok) {
-        return;
-    }
+bool ControlLoop::apply_backend_action(const Command& cmd) {
     switch (cmd.type) {
         case CommandType::Connect:
             if (backend_->connect()) {
                 fsm_.on_backend_connected();
-                if (receiver_ != nullptr) {
-                    const uint8_t ack = kConnectAck;
-                    receiver_->send_to_last_client(&ack, 1);
-                }
             } else {
                 std::cerr << "[control] backend connect failed\n";
+                return false;
             }
             break;
         case CommandType::Disconnect:
@@ -119,6 +113,7 @@ void ControlLoop::apply_backend_action(const Command& cmd, bool fsm_ok) {
                 } else {
                     fsm_.on_takeoff_failed();
                     std::cerr << "[control] takeoff failed (backend not ready?)\n";
+                    return false;
                 }
             }
             break;
@@ -130,6 +125,7 @@ void ControlLoop::apply_backend_action(const Command& cmd, bool fsm_ok) {
                 } else {
                     fsm_.on_land_failed();
                     std::cerr << "[control] land failed (backend not ready?)\n";
+                    return false;
                 }
             }
             break;
@@ -149,6 +145,7 @@ void ControlLoop::apply_backend_action(const Command& cmd, bool fsm_ok) {
         default:
             break;
     }
+    return true;
 }
 
 void ControlLoop::tick(uint64_t now_ms) {
@@ -159,6 +156,9 @@ void ControlLoop::tick(uint64_t now_ms) {
         if (!ok) {
             metrics_.fsm_rejected++;
             std::cerr << "[control] reject seq=" << cmd.sequence << " " << reject << "\n";
+            if (receiver_ && is_critical_command(cmd.type)) {
+                receiver_->send_result(cmd, CommandResult::Rejected);
+            }
         } else {
             using namespace std::chrono;
             const uint64_t now_us = duration_cast<microseconds>(
@@ -172,7 +172,11 @@ void ControlLoop::tick(uint64_t now_ms) {
             watchdog_.on_valid_command(now_ms);
             watchdog_hover_active_ = false;
             watchdog_safe_active_ = false;
-            apply_backend_action(cmd, true);
+            const bool succeeded = apply_backend_action(cmd);
+            if (receiver_ && is_critical_command(cmd.type)) {
+                receiver_->send_result(cmd, succeeded ? CommandResult::Success
+                                                      : CommandResult::BackendFailed);
+            }
         }
     }
 

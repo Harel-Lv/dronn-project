@@ -79,6 +79,8 @@ rt_control:
   watchdog_hover_ms: 500
   watchdog_safe_ms: 2000
   stale_packet_ms: 2000
+  # Wait for execution results for connect/takeoff/land/disconnect.
+  command_timeout_sec: 1.5
 
 identity:
   profile_path: data/identity/profile.npz
